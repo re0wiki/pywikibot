@@ -428,11 +428,12 @@ def replaceExcept(text: str,
     # 避免原版「每个候选匹配 × 每个异常正则」的全文重扫（NekoQuote 月表这类
     # 保护行密集的 200KB 页面上从 O(matches × 扫描) 降到 O(扫描 + matches × log n)）。
     # 前提：marker 为空且不 allowoverlap（replace.py 实际调用路径即如此）；
-    # 替换不会改写受保护内容本身（落在区间内的匹配都被跳过）。
+    # 匹配与保护区有交集就跳过，不能只检查起点，否则跨界替换还会破坏区间平移。
     if not marker and not allowoverlap:
         spans: list[list[int]] = []
         for dontTouchR in dontTouchRegexes:
-            spans += [[m.start(), m.end()] for m in dontTouchR.finditer(text)]
+            spans += [[m.start(), m.end()] for m in dontTouchR.finditer(text)
+                      if m.end() > m.start()]
         spans.sort()
         merged: list[list[int]] = []
         for s, e in spans:
@@ -452,6 +453,9 @@ def replaceExcept(text: str,
             i = bisect_right(starts, match.start()) - 1
             if i >= 0 and match.start() < merged[i][1]:
                 index = merged[i][1]
+                continue
+            if i + 1 < len(merged) and starts[i + 1] < match.end():
+                index = merged[i + 1][1]
                 continue
             if callable(new):
                 replacement = new(match)
@@ -485,20 +489,18 @@ def replaceExcept(text: str,
 
         match_start = match.start()
 
-        # check which exception will occur next.
-        nextExceptionMatch = None
+        # An exception may start inside the match, or before index when
+        # two different exceptions overlap. Empty spans protect nothing.
+        protected_end = index
         for dontTouchR in dontTouchRegexes:
-            excMatch = dontTouchR.search(text, index)
-            if excMatch and (
-                    nextExceptionMatch is None
-                    or excMatch.start() < nextExceptionMatch.start()):
-                nextExceptionMatch = excMatch
-
-        if nextExceptionMatch is not None \
-                and nextExceptionMatch.start() <= match_start:
-            # an HTML comment or text in nowiki tags stands before the next
-            # valid match. Skip.
-            index = nextExceptionMatch.end()
+            for exc in dontTouchR.finditer(text):
+                if exc.start() >= match.end() and exc.start() > match_start:
+                    break
+                if exc.end() > match_start and exc.end() > exc.start():
+                    protected_end = max(protected_end, exc.end())
+                    break
+        if protected_end > index:
+            index = protected_end
             continue
 
         # We found a valid match. Replace it.
