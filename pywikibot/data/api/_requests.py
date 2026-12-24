@@ -35,11 +35,13 @@ from pywikibot.comms import http
 from pywikibot.data import WaitingMixin
 from pywikibot.exceptions import (
     Client414Error,
+    ClientError,
     Error,
     FatalServerError,
     MaxlagTimeoutError,
     NoUsernameError,
     Server504Error,
+    ServerError,
     SiteDefinitionError,
 )
 from pywikibot.login import LoginStatus
@@ -759,6 +761,8 @@ class Request(MutableMapping, WaitingMixin):
                                     method='GET' if use_get else 'POST',
                                     data=data, headers=headers)
         except Server504Error:
+            if self.action == 'upload':
+                raise  # The file may already be committed.
             pywikibot.log('Caught HTTP 504 error; retrying')
 
         except Client414Error:
@@ -781,6 +785,9 @@ class Request(MutableMapping, WaitingMixin):
 
         # TODO: what other exceptions can occur here?
         except Exception:
+            # Upload callers must reconcile the file version before retrying.
+            if self.action == 'upload':
+                raise
             # for any other error on the http request, wait and retry
             tb = traceback.format_exc()
             msg = f'{uri}, {paramstring}'
@@ -819,6 +826,10 @@ class Request(MutableMapping, WaitingMixin):
         try:
             result = response.json()
         except requests.exceptions.JSONDecodeError:
+            if self.action == 'upload':
+                code = response.status_code
+                error = ClientError if code == 403 else ServerError
+                raise error(f'HTTP {code}: non-JSON upload response') from None
             # if the result isn't valid JSON, there may be a server problem.
             # Wait a few seconds and try again.
             # Show 20 lines of bare text without script parts
