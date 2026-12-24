@@ -362,6 +362,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from contextlib import suppress
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from textwrap import fill
 
 import pywikibot
@@ -2248,7 +2249,7 @@ class InterwikiDumps(OptionHandler):
         self.restored_files = set()
         self._next_page = '!'
         self._next_namespace = 0
-        self.path = pywikibot.config.datafilepath('data', 'interwiki-dumps')
+        self.path = pywikibot.config.datafilepath('data', 'interwiki-dumps', '')
 
     @property
     def next_page(self):
@@ -2272,7 +2273,7 @@ class InterwikiDumps(OptionHandler):
 
     def get_files(self):
         """Get dump files from directory."""
-        pattern = r'(?P<file>(?P<fam>[a-z]+)-(?P<code>[a-z-]+)\.txt)'
+        pattern = r'(?P<file>(?P<fam>[a-z0-9]+)-(?P<code>[a-z-]+)\.txt)'
         for filename in os.listdir(self.path):
             found = re.fullmatch(pattern, filename)
             if found:
@@ -2324,10 +2325,24 @@ class InterwikiDumps(OptionHandler):
         """
         filename = os.path.join(self.path,
                                 self.FILE_PATTERN.format(site=self.site))
+        # An interrupted restore may not have read the tail of this file.
+        # Its pending subjects are already in the original dump.
+        if (not append and filename not in self.restored_files
+                and os.path.exists(filename)):
+            return
         mode = 'appended' if append else 'written'
-        with open(filename, mode[0], encoding='utf-8') as f:
-            f.write('\r\n'.join(iterable))
-            f.write('\r\n')
+        payload = ('\r\n'.join(iterable) + '\r\n').encode('utf-8')
+        if append:
+            with open(filename, 'ab') as f:
+                f.write(payload)
+        else:
+            tmp = NamedTemporaryFile(dir=self.path, delete=False)
+            try:
+                with tmp:
+                    tmp.write(payload)
+                os.replace(tmp.name, filename)
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
         pywikibot.info(
             f'Dump {self.site.code} ({self.site.family.name}) {mode}.')
         self.remove(filename)
@@ -2459,15 +2474,18 @@ def main(*args: str) -> None:
 
     try:
         bot.run()
-    except KeyboardInterrupt:
-        dump.write_dump(bot.dump_titles, append)
-    except Exception:  # pragma: no cover
-        pywikibot.exception()
-        dump.write_dump(bot.dump_titles, append)
+    except (KeyboardInterrupt, Exception):
+        if config.simulate:
+            raise
+        try:
+            dump.write_dump(bot.dump_titles, append)
+        except Exception:
+            pywikibot.exception('Could not save the interwiki dump')
+        raise
     else:
+        if not config.simulate:
+            dump.delete_dumps()
         pywikibot.info('Script terminated successfully.')
-    finally:
-        dump.delete_dumps()
 
 
 if __name__ == '__main__':
