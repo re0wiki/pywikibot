@@ -166,6 +166,11 @@ class TemplateRobot(ReplaceBot):
         exceptions = {}
         builder = textlib.MultiTemplateMatchBuilder(self.site)
         inside_tags_exceptions = ['ref', 'gallery', 'poem', 'pagelist']
+        if not self.opt.subst:
+            # [fork] 普通替换与移除只改活动模板，保留禁用区与注释中的示例源码。
+            exceptions['inside-tags'] = [
+                'nowiki', 'pre', 'source', 'syntaxhighlight', 'comment',
+            ]
         for old, new in self.templates.items():
             template_regex = builder.pattern(old)
 
