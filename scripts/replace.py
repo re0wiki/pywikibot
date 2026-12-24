@@ -687,7 +687,12 @@ class ReplaceRobot(SingleSiteBot, ExistingPageBot):
         if super().skip_page(page):
             return True
 
-        if self.isTitleExcepted(page.title()):
+        # Named fixes compile their own patterns with their regex flags,
+        # independently of the command-line -regex setting.
+        title = page.title()
+        if self.isTitleExcepted(title) or (self.replacements and all(
+                self.isTitleExcepted(title, r.exceptions)
+                for r in self.replacements)):
             pywikibot.warning(
                 f'Skipping {page} because the title is on the exceptions list.'
             )

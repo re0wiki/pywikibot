@@ -156,6 +156,7 @@ from pywikibot.exceptions import (
     Error,
     LockedPageError,
     NoPageError,
+    OtherPageSaveError,
     PageSaveRelatedError,
     ServerError,
     SpamblacklistError,
@@ -1383,6 +1384,13 @@ class BaseBot(OptionHandler):
         except PageSaveRelatedError as e:
             if not ignore_save_related_errors:
                 raise
+            # Page.save wraps API, authentication and transport failures.
+            # Ignoring a single rejected edit must not hide a site failure.
+            if (isinstance(e, OtherPageSaveError)
+                    and isinstance(e.reason, Error)
+                    and not (ignore_server_errors
+                             and isinstance(e.reason, ServerError))):
+                raise e.reason from e
             if isinstance(e, EditConflictError):
                 pywikibot.info(
                     f'Skipping {page.title()} because of edit conflict')
