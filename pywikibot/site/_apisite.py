@@ -2443,7 +2443,10 @@ class APISite(
         'filetypemismatch':
             '[[{newtitle}]] file extension does not match content of '
             '[[{oldtitle}]]',
-        'missingtitle': "{oldtitle} doesn't exist",
+        'missingtitle': _OnErrorExc(exception=NoPageError,
+                                    on_new_page=False),
+        'titleblacklist-forbidden': _OnErrorExc(exception=TitleblacklistError,
+                                                on_new_page=True),
     }
 
     @need_right('move')
@@ -2475,10 +2478,7 @@ class APISite(
         oldtitle = page.title(with_section=False)
         newlink = pywikibot.Link(newtitle, self)
         newpage = pywikibot.Page(newlink)
-        if newlink.namespace:
-            newtitle = self.namespace(newlink.namespace) + ':' + newlink.title
-        else:
-            newtitle = newlink.title
+        newtitle = newpage.title(with_section=False)
         if oldtitle == newtitle:
             raise Error(f'Cannot move page {oldtitle} to its own title.')
         if not page.exists():
