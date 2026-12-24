@@ -823,7 +823,8 @@ class NoReferencesBot(AutomaticTWSummaryBot, SingleSiteBot, ExistingPageBot):
                 pywikibot.error(e)
                 self.generator.close()
             else:
-                self.put_current(newtext)
+                # -always otherwise queues the edit without a failure callback.
+                self.put_current(newtext, asynchronous=False)
 
 
 def main(*args: str) -> None:
