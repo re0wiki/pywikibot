@@ -717,6 +717,13 @@ class ReplaceRobot(SingleSiteBot, ExistingPageBot):
                            f'that is on the exceptions list.')
             return
 
+        # A rejected or unchanged page never reached generate_summary().
+        # Drop its matches once, not between recursive passes on this page.
+        for replacement in self.replacements:
+            if callable(replacement.new) and hasattr(
+                replacement.new, 'take_summary_pairs'
+            ):
+                replacement.new.take_summary_pairs()
         applied = set()
         new_text = original_text
         last_text = None
