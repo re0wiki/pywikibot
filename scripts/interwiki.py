@@ -358,8 +358,9 @@ from __future__ import annotations
 import os
 import regex as re
 import sys
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -383,19 +384,14 @@ from pywikibot.bot import (
 from pywikibot.cosmetic_changes import moved_links
 from pywikibot.exceptions import (
     ArgumentDeprecationWarning,
-    EditConflictError,
     Error,
     InvalidPageError,
     InvalidTitleError,
-    LockedPageError,
-    NoCreateError,
     NoPageError,
     NoUsernameError,
-    PageSaveRelatedError,
     SectionError,
     ServerError,
     SiteDefinitionError,
-    SpamblacklistError,
     UnknownSiteError,
 )
 from pywikibot.tools import first_upper, issue_deprecation_warning
@@ -491,6 +487,20 @@ class InterwikiBotConfig:
     untranslated = False
     untranslatedonly = False
     graph = config.interwiki_graph
+
+    def __init__(self) -> None:
+        self.writes = deque()
+        self.writer = None
+
+    def check_writes(self, *, wait: bool = False) -> None:
+        """Propagate failed saves and bound the number of queued pages."""
+        while self.writes:
+            _, result = self.writes[0]
+            if (not wait and not result.done()
+                    and len(self.writes) < config.max_queue_size):
+                break
+            result.result()
+            self.writes.popleft()
 
     def note(self, text: str) -> None:
         """Output a notification message.
@@ -1629,7 +1639,7 @@ class Subject(interwiki_graph.Subject):
         return pagetext
 
     def replaceLinks(self, page, newPages) -> bool:
-        """Return True if saving was successful."""
+        """Return whether an edit was made or submitted for confirmation."""
         pagetext = self._fetch_text(page)
 
         # clone original newPages dictionary, so that we can modify it to the
@@ -1784,49 +1794,16 @@ class Subject(interwiki_graph.Subject):
                 .format(', '.join(x.code for x in removing), page))
 
         self.conf.note('Updating live wiki...')
-        timeout = 60
         page.text = newtext
-        while True:
-            try:
-                page.save(summary=mcomment,
-                          asynchronous=self.conf.asynchronous,
-                          nocreate=True)
-            except NoCreateError as e:
-                pywikibot.error(e)
-                return False
-            except LockedPageError:
-                pywikibot.info(f'Page {page} is locked. Skipping.')
-                raise SaveError('Locked')
-            except EditConflictError:
-                pywikibot.info(
-                    'ERROR putting page: An edit conflict occurred. '
-                    'Giving up.')
-                raise SaveError('Edit conflict')
-            except SpamblacklistError as error:
-                pywikibot.info(f'ERROR putting page: {error.url} blacklisted '
-                               f'by spamfilter. Giving up.')
-                raise SaveError('Spam filter')
-            except PageSaveRelatedError as error:
-                pywikibot.info(f'ERROR putting page: {error.args}')
-                raise SaveError('PageSaveRelatedError')
-            except OSError as error:
-                if timeout > 3600:
-                    raise
-                pywikibot.info(f'ERROR putting page: {error.args}')
-                pywikibot.info(
-                    f'Sleeping {timeout} seconds before trying again.')
-                timeout *= 2
-                pywikibot.sleep(timeout)
-            except ServerError:
-                if timeout > 3600:
-                    raise
-                pywikibot.info('ERROR putting page: ServerError.')
-                pywikibot.info(
-                    f'Sleeping {timeout} seconds before trying again.')
-                timeout *= 2
-                pywikibot.sleep(timeout)
-            else:
-                break
+        # Save synchronously inside a single writer. A second, unobserved
+        # queue would report success before the server accepted the edit.
+        if self.conf.asynchronous:
+            self.conf.check_writes()
+            result = self.conf.writer.submit(page.save, summary=mcomment,
+                                             nocreate=True)
+            self.conf.writes.append((self.origin or page, result))
+        else:
+            page.save(summary=mcomment, nocreate=True)
         return True
 
     @staticmethod
@@ -1954,7 +1931,13 @@ class InterwikiBot:
     @property
     def dump_titles(self) -> Iterable[str]:
         """Return generator of titles for dump file."""
-        return (s.origin.title(as_link=True) for s in self.subjects)
+        # A submitted subject is no longer in subjects. Keep failed and
+        # unconfirmed titles, but not later writes that actually succeeded.
+        origins = [s.origin for s in self.subjects]
+        origins.extend(page for page, result in self.conf.writes
+                       if not result.done() or result.exception() is not None)
+        return (page.title(as_link=True) for page in dict.fromkeys(origins)
+                if page is not None)
 
     def generateMore(self, number) -> None:
         """Generate more subjects.
@@ -2142,8 +2125,13 @@ class InterwikiBot:
 
     def run(self) -> None:
         """Start the process until finished."""
-        while not self.isDone():
-            self.queryStep()
+        # Joining before checkpoint handling also covers interruption while
+        # fetching the next batch. No worker is started without -async.
+        with ThreadPoolExecutor(max_workers=1) as self.conf.writer:
+            while not self.isDone():
+                self.queryStep()
+                self.conf.check_writes()
+            self.conf.check_writes(wait=True)
 
 
 def compareLanguages(old, new, insite, summary):
