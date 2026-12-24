@@ -711,7 +711,7 @@ def calledModuleName() -> str:
 
 
 def handle_args(args: Iterable[str] | None = None,
-                do_help: bool = True) -> list[str]:
+                do_help: bool = True, *, init_site: bool = True) -> list[str]:
     """Handle global command line arguments and return the rest as a list.
 
     Takes the command line arguments as strings, processes all
@@ -770,6 +770,8 @@ def handle_args(args: Iterable[str] | None = None,
         :meth:`pywikibot.argvu<userinterfaces._interface_base.ABUIC.argvu>`
         is used which is a copy of ``sys.argv``
     :param do_help: Handle parameter '-help' to show help and invoke sys.exit
+    :param init_site: Initialize the default site. Disable to validate local
+        arguments and the configured target before opening a wiki session.
     :return: List of arguments not recognised globally
     """
     if pywikibot._sites:
@@ -899,7 +901,7 @@ def handle_args(args: Iterable[str] | None = None,
         show_help(show_global=do_help_val == 'global')
         sys.exit(0)
 
-    if module_name != 'generate_user_files':  # T261771
+    if init_site and module_name != 'generate_user_files':  # T261771
         try:
             pywikibot.Site()
         except (UnknownFamilyError, UnknownSiteError):
