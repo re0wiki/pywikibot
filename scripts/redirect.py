@@ -19,8 +19,9 @@ where action can be one of these
 
 :broken:       Shortcut: **br**. Tries to fix redirect which point to
                nowhere by using the last moved target of the source page
-               and both have the same namespace. If this fails and the
-               *-delete* option is set, it either deletes the page or
+               and both have the same namespace. Only if the move chain
+               ends at a missing page and the *-delete* option is set,
+               it rechecks the redirect and either deletes the page or
                marks it for deletion depending on whether the account
                has delete rights. It will mark the redirect not for
                deletion if there is no speedy deletion template
@@ -475,6 +476,7 @@ class RedirectRobot(ExistingPageBot):
                 content = content_page.get(get_redirect=True)
             content = self.sdtemplate + '\n' + content
             self.userPut(page, page.text, content, summary=reason,
+                         baserevid=page.latest_revision_id, nocreate=True,
                          ignore_save_related_errors=True,
                          ignore_server_errors=True)
 
@@ -483,76 +485,94 @@ class RedirectRobot(ExistingPageBot):
         """Get redirect target page and handle some exceptions."""
         try:
             return page.getRedirectTarget()
-        except (CircularRedirectError, RuntimeError) as e:
+        except (CircularRedirectError, IsNotRedirectPageError,
+                RuntimeError) as e:
             pywikibot.error(e)
             pywikibot.info(f'Skipping {page}.')
         except InterwikiRedirectPageError:
             pywikibot.info(f'{page} is on another site, skipping.')
         return None
 
+    @staticmethod
+    def _move_destination(target, visited):
+        """Return a live destination, or None only for a dead move chain."""
+        while target not in visited:
+            visited.add(target)
+            try:
+                target = target.moved_target()
+            except NoMoveTargetError:
+                return None
+            if target not in visited and target.exists():
+                return target
+        raise CircularRedirectError(target)
+
     def fix_moved_broken_redirects(
         self,
         target: pywikibot.Page,
         visited: set[pywikibot.Page] | None = None,
     ) -> None:
-        """Try to fix a deleted redirect using moved_target method."""
+        """Repair a moved target. A failed repair never authorizes deletion."""
         redir_page = self.current_page
-        done = not self.opt.delete
-        movedTarget = None
+        seen = {redir_page} if visited is None else visited | {redir_page}
+        try:
+            moved = self._move_destination(target, seen.copy())
+            if moved is None:
+                if not self.opt.delete:
+                    pywikibot.info('Cannot fix the broken redirect')
+                    return
+                if not self.user_confirm(
+                    f'Redirect target {target.title(as_link=True)} does not '
+                    f'exist.\nDo you want to delete '
+                    f'{redir_page.title(as_link=True)}?'
+                ):
+                    return
+            elif moved.namespace() != redir_page.namespace():
+                pywikibot.info(f'Namespace of {redir_page} is different '
+                               f'from target page {moved}')
+                return
 
-        if visited is None:
-            visited = {redir_page}
-
-        if target in visited:
-            pywikibot.info(f'Redirect target {target} forms a redirect loop')
+            # The initial pages may be preloaded. Recheck after confirmation,
+            # including a recreated target or a newly recorded move.
+            current = pywikibot.Page(target.site, target.title())
+            if (current.exists()
+                    or self._move_destination(current, seen) != moved):
+                pywikibot.info(f'Target of {redir_page} changed; skipping')
+                return
+        except CircularRedirectError as e:
+            pywikibot.info(f'{e}; skipping')
             return
 
-        visited.add(target)
+        fresh = pywikibot.Page(redir_page.site, redir_page.title())
+        if (not fresh.exists() or not fresh.isRedirectPage()
+                or self.get_redirect_target(fresh) != target):
+            pywikibot.info(f'{redir_page} changed; skipping')
+            return
 
-        with suppress(NoMoveTargetError):
-            movedTarget = target.moved_target()
+        # Resolving the link is a separate query from reading the source.
+        # The delete API has no baserevid: check the revision last.
+        try:
+            content = fresh.get(force=True, get_redirect=True)
+        except NoPageError:
+            pywikibot.info(f'{redir_page} disappeared; skipping')
+            return
+        if (not fresh.isRedirectPage()
+                or fresh.latest_revision_id != redir_page.latest_revision_id):
+            pywikibot.info(f'{redir_page} changed; skipping')
+            return
 
-        if movedTarget:
-            if movedTarget in visited:
-                pywikibot.info(
-                    f'Redirect target {movedTarget} forms a redirect loop')
-                return
+        if moved is None:
+            self.delete_redirect(fresh, 'redirect-remove-broken')
+            return
 
-            if not movedTarget.exists():
-                self.fix_moved_broken_redirects(movedTarget, visited=visited)
-                # process other cases within recursive loop
-                return
-
-            if redir_page.namespace() != movedTarget.namespace():
-                pywikibot.info(f'Namespace of {redir_page} is different '
-                               f'from target page {movedTarget}')
-            elif redir_page == movedTarget:
-                pywikibot.info('Redirect to target page forms a redirect loop')
-            else:
-                pywikibot.info(f'{redir_page} has been moved to {movedTarget}')
-                reason = i18n.twtranslate(
-                    redir_page.site, 'redirect-fix-broken-moved',
-                    {'from': target.title(allow_interwiki=False),
-                     'to': movedTarget.title(as_link=True,
-                                             allow_interwiki=False)},
-                    bot_prefix=True
-                )
-                content = redir_page.get(get_redirect=True)
-                redir_page.set_redirect_target(movedTarget, keep_section=True,
-                                               save=False)
-                pywikibot.info('Summary - ' + reason)
-                done = self.userPut(redir_page, content,
-                                    redir_page.text, summary=reason,
-                                    ignore_save_related_errors=True,
-                                    ignore_server_errors=True)
-
-        if not done and self.user_confirm(
-            f'Redirect target {target.title(as_link=True)} does not exist.\n'
-            f'Do you want to delete {redir_page.title(as_link=True)}?'
-        ):
-            self.delete_redirect(redir_page, 'redirect-remove-broken')
-        elif not (self.opt.delete or movedTarget):
-            pywikibot.info('Cannot fix or delete the broken redirect')
+        reason = i18n.twtranslate(
+            fresh.site, 'redirect-fix-broken-moved',
+            {'from': target.title(allow_interwiki=False),
+             'to': moved.title(as_link=True, allow_interwiki=False)},
+            bot_prefix=True)
+        fresh.set_redirect_target(moved, keep_section=True, save=False)
+        self.userPut(fresh, content, fresh.text, summary=reason,
+                     baserevid=redir_page.latest_revision_id, nocreate=True,
+                     ignore_save_related_errors=True)
 
     def delete_1_broken_redirect(self) -> None:
         """Treat one broken redirect."""
