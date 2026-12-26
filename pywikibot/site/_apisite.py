@@ -407,8 +407,9 @@ class APISite(
         if user:
             self._username = normalize_username(user)
 
-        # load the password for self.username from cookie file
-        http.cookie_jar.load(self.username(), ignore_discard=True)
+        # Loading also selects the file for the next account cookie save.
+        if not http.use_anonymous_session(self):
+            http.cookie_jar.load(self.username(), ignore_discard=True)
 
         try:
             del self.userinfo  # force reload

@@ -120,6 +120,9 @@ class Family:
 
     langs: dict[str, str] = {}
 
+    #: Keep sites without a configured user off the account cookie jar.
+    isolate_anonymous_cookies = False
+
     #: A list of category redirect template names in different languages.
     category_redirect_templates: dict[str, Sequence[str]] = {
         '_default': []

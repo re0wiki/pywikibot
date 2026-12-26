@@ -115,6 +115,13 @@ cookie_jar = PywikibotCookieJar()
 #: global :class:`requests.Session`.
 session = requests.Session()
 session.cookies = cookie_jar
+# Never swap session.cookies: a writer may be using it during a read.
+_anonymous_session = requests.Session()
+
+
+def use_anonymous_session(site: pywikibot.site.BaseSite) -> bool:
+    """Route by configured username, even while login is in progress."""
+    return site.family.isolate_anonymous_cookies and not site.username()
 
 
 def flush() -> None:  # pragma: no cover
@@ -126,6 +133,7 @@ def flush() -> None:  # pragma: no cover
     """
     log('Closing network session.')
     session.close()
+    _anonymous_session.close()
 
     if hasattr(sys, 'last_type'):
         log(
@@ -329,6 +337,8 @@ def request(site: pywikibot.site.BaseSite,
     baseuri = site.base_url(uri, protocol=kwargs.pop('protocol', None))
     if getattr(site, '_oauth_disabled', False):
         kwargs.setdefault('auth', None)
+    if use_anonymous_session(site):
+        kwargs['_session'] = _anonymous_session
     r = fetch(baseuri, headers=headers, **kwargs)
     retry_after = r.headers.get('retry-after', '0')
     # literal of retry_after may int or float (T414197)
@@ -520,14 +530,15 @@ def fetch(uri: str,
         auth = requests_oauthlib.OAuth1(*auth)
 
     timeout = config.socket_timeout
+    client = kwargs.pop('_session', session)
 
     try:
         # Note that the connections are pooled which mean that a future
         # HTTPS request can succeed even if the certificate is invalid and
         # verify=True, when a request with verify=False happened before
-        response = session.request(method, uri,
-                                   headers=headers, auth=auth, timeout=timeout,
-                                   **kwargs)
+        response = client.request(method, uri,
+                                  headers=headers, auth=auth, timeout=timeout,
+                                  **kwargs)
     except Exception as e:
         response = e
     else:
