@@ -38,7 +38,7 @@ For further information see pywikibot/cosmetic_changes.py
 from __future__ import annotations
 
 import pywikibot
-from pywikibot import config, pagegenerators
+from pywikibot import config, maintenance, pagegenerators
 from pywikibot.bot import AutomaticTWSummaryBot, ExistingPageBot
 from pywikibot.cosmetic_changes import CANCEL, CosmeticChangesToolkit
 from pywikibot.exceptions import InvalidPageError
@@ -79,6 +79,7 @@ class CosmeticChangesBot(AutomaticTWSummaryBot, ExistingPageBot):
         try:
             old_text = self.current_page.text
         except InvalidPageError as e:
+            maintenance.issue('invalid', self.current_page.title())
             pywikibot.error(e)
             return
 
@@ -125,6 +126,8 @@ def main(*args: str) -> None:
                 default=False, automatic_quit=False)):
         bot = CosmeticChangesBot(generator=gen, **options)
         bot.run()
+        if bot.generator_completed and bot.counter['read']:
+            maintenance.complete()
 
 
 if __name__ == '__main__':

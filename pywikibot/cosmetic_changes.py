@@ -64,7 +64,7 @@ from typing import Any, cast
 from urllib.parse import urlparse, urlunparse
 
 import pywikibot
-from pywikibot import exceptions, i18n, textlib
+from pywikibot import exceptions, i18n, maintenance, textlib
 from pywikibot.site import Namespace
 from pywikibot.tools import first_lower, first_upper
 from pywikibot.tools.chars import url2string
@@ -296,6 +296,8 @@ class CosmeticChangesToolkit:
             if self.ignore != CANCEL.METHOD:
                 raise
 
+            maintenance.issue('cosmetic', self.title, method.__name__,
+                              type(e).__name__)
             pywikibot.warning(
                 f'Unable to perform "{method.__name__}" on "{self.title}"!')
             pywikibot.error(e)

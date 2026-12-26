@@ -357,7 +357,6 @@ from __future__ import annotations
 
 import os
 import regex as re
-import sys
 from collections import Counter, defaultdict, deque
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -371,6 +370,7 @@ from pywikibot import (
     config,
     i18n,
     interwiki_graph,
+    maintenance,
     pagegenerators,
     textlib,
     titletranslate,
@@ -1235,6 +1235,10 @@ class Subject(interwiki_graph.Subject):
             pywikibot.info(f'Stopping work on {self.origin} because duplicate '
                            f'pages {duplicate} and {page} are found')
             self.makeForcedStop(counter)
+            maintenance.issue('interwiki', self.origin.title(), page.site.code,
+                              *sorted((duplicate.title(), page.title())))
+            if config.simulate:
+                return
             try:
                 with open(
                     pywikibot.config.datafilepath('autonomous_problems.dat'),
@@ -1254,7 +1258,7 @@ class Subject(interwiki_graph.Subject):
                 pywikibot.info(
                     'File autonomous_problems.dat open or corrupted! '
                     'Try again with -restore.')
-                sys.exit()
+                raise
             iw = ()
 
         for link in iw:
@@ -1321,6 +1325,9 @@ class Subject(interwiki_graph.Subject):
                 dictName, year = page.autoFormat()
                 if dictName is not None:
                     if self.origin:
+                        if self.conf.autonomous:
+                            maintenance.issue('autoformat', self.origin.title(),
+                                              page.site.code, page.title())
                         pywikibot.warning(
                             f'{self.origin.site.code}:{self.origin} relates '
                             f'to {page.site.code}:{page}, which is an auto '
@@ -1388,6 +1395,9 @@ class Subject(interwiki_graph.Subject):
                 if site != self.origin.site:
                     new[site].append(page)
                 elif page != self.origin:
+                    maintenance.issue('interwiki', self.origin.title(),
+                                      site.code, self.origin.title(),
+                                      page.title())
                     self.problem(f'Found link to {page}')
                     self.whereReport(page)
                     errorCount += 1
@@ -1395,6 +1405,8 @@ class Subject(interwiki_graph.Subject):
         # See if new{} contains any problematic values
         for site, pages in new.items():
             if len(pages) > 1:
+                maintenance.issue('interwiki', self.origin.title(), site.code,
+                                  *sorted(p.title() for p in pages))
                 errorCount += 1
                 self.problem(f'Found more than one link for {site}')
 
@@ -1670,6 +1682,8 @@ class Subject(interwiki_graph.Subject):
         # site.
         pltmp = new[page.site]
         if pltmp != page:
+            maintenance.issue('interwiki', page.title(), page.site.code,
+                              page.title(), pltmp.title())
             pywikibot.error(
                 f'{page} is not in the list of new links! Found {pltmp}.')
             raise SaveError('sanity check failed')
@@ -2041,6 +2055,7 @@ class InterwikiBot:
                         self.generateMore(self.conf.maxquerysize - mycount)
                     except ServerError:
                         # Could not extract allpages special page?
+                        maintenance.incomplete()
                         pywikibot.error('could not retrieve more pages. '
                                         f'Will try again in {timeout} seconds'
                                         )
@@ -2473,6 +2488,8 @@ def main(*args: str) -> None:
     else:
         if not config.simulate:
             dump.delete_dumps()
+        if bot.generated:
+            maintenance.complete()
         pywikibot.info('Script terminated successfully.')
 
 

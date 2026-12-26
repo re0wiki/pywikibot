@@ -129,7 +129,7 @@ from typing import TYPE_CHECKING, Any
 
 import pywikibot
 import pywikibot.logging as pwb_logging
-from pywikibot import config, daemonize, i18n, version
+from pywikibot import config, daemonize, i18n, maintenance, version
 from pywikibot.bot_choice import (
     AlwaysChoice,
     Choice,
@@ -1391,6 +1391,7 @@ class BaseBot(OptionHandler):
                     and not (ignore_server_errors
                              and isinstance(e.reason, ServerError))):
                 raise e.reason from e
+            maintenance.issue('save', page.title(), type(e).__name__)
             if isinstance(e, EditConflictError):
                 pywikibot.info(
                     f'Skipping {page.title()} because of edit conflict')

@@ -89,7 +89,7 @@ from typing import Any
 
 import pywikibot
 import pywikibot.data
-from pywikibot import i18n, pagegenerators, xmlreader
+from pywikibot import i18n, maintenance, pagegenerators, xmlreader
 from pywikibot.bot import ExistingPageBot, OptionHandler, suggest_help
 from pywikibot.exceptions import (
     CircularRedirectError,
@@ -478,17 +478,30 @@ class RedirectRobot(ExistingPageBot):
             self.userPut(page, page.text, content, summary=reason,
                          baserevid=page.latest_revision_id, nocreate=True,
                          asynchronous=False, ignore_save_related_errors=True)
+        else:
+            maintenance.issue('redirect', page.title(), '', 'NoDeleteRight')
+
+    def _unresolved(self, page, reason: str) -> None:
+        if maintenance.active():
+            maintenance.issue('redirect', self.current_page.title(),
+                              page.title(), reason)
 
     @staticmethod
-    def get_redirect_target(page):
+    def get_redirect_target(page, *, origin=None):
         """Get redirect target page and handle some exceptions."""
         try:
             return page.getRedirectTarget()
         except (CircularRedirectError, RuntimeError) as e:
+            reason = ('CircularRedirectError' if isinstance(e, CircularRedirectError)
+                      else 'RuntimeError')
             pywikibot.error(e)
             pywikibot.info(f'Skipping {page}.')
         except InterwikiRedirectPageError:
+            reason = 'InterwikiRedirectPageError'
             pywikibot.info(f'{page} is on another site, skipping.')
+        if maintenance.active():
+            maintenance.issue('redirect', (origin or page).title(),
+                              page.title(), reason)
         return None
 
     def _move_destination(self, target, visited):
@@ -564,6 +577,7 @@ class RedirectRobot(ExistingPageBot):
         except (CircularRedirectError, InterwikiRedirectPageError,
                 IsNotRedirectPageError, NoPageError, UnsupportedPageError,
                 InvalidTitleError) as e:
+            self._unresolved(target, type(e).__name__)
             pywikibot.info(f'{e}; skipping')
             return
 
@@ -598,6 +612,7 @@ class RedirectRobot(ExistingPageBot):
         try:
             targetPage = self.get_redirect_target(self.current_page)
         except (InvalidTitleError, IsNotRedirectPageError) as e:
+            self._unresolved(self.current_page, type(e).__name__)
             pywikibot.error(e)
             targetPage = None
 
@@ -607,6 +622,7 @@ class RedirectRobot(ExistingPageBot):
         try:
             targetPage.get()
         except InvalidTitleError as e:
+            self._unresolved(targetPage, type(e).__name__)
             pywikibot.error(e)
         except NoPageError:
             self.fix_moved_broken_redirects(targetPage)
@@ -638,15 +654,18 @@ class RedirectRobot(ExistingPageBot):
                 f'Skipping: Redirect target {new_redir} is not a redirect.')
 
         elif isinstance(error, SectionError):
+            self._unresolved(new_redir, type(error).__name__)
             pywikibot.warning(
                 f"Redirect target section {new_redir} doesn't exist.")
             return False
 
         elif isinstance(error, UnsupportedPageError):
+            self._unresolved(new_redir, type(error).__name__)
             pywikibot.error(error)
             pywikibot.info(f'Skipping {new_redir}.')
 
         elif isinstance(error, NoPageError):
+            self._unresolved(new_redir, type(error).__name__)
             if not self.opt.always:
                 pywikibot.warning(
                     f"Redirect target {new_redir} doesn't exist.")
@@ -657,6 +676,7 @@ class RedirectRobot(ExistingPageBot):
                 f"Skipping: Redirect target {new_redir} doesn't exist.")
 
         elif isinstance(error, ServerError):
+            self._unresolved(new_redir, type(error).__name__)
             pywikibot.info('Skipping due to server error: No textarea found')
 
         else:
@@ -676,7 +696,7 @@ class RedirectRobot(ExistingPageBot):
             redirList.append(
                 f'{newRedir.site.lang}:{newRedir.title(with_section=False)}')
             try:
-                targetPage = self.get_redirect_target(newRedir)
+                targetPage = self.get_redirect_target(newRedir, origin=redir)
             except Exception as e:
                 if (self._skip_on_exception(e, len(redirList), newRedir)
                         or first_target is None):
@@ -693,6 +713,7 @@ class RedirectRobot(ExistingPageBot):
                     mw_msg = targetPage.site.mediawiki_message(
                         'wikieditor-toolbar-tool-redirect-example')
                 if mw_msg and targetPage.title() == mw_msg:
+                    self._unresolved(targetPage, 'ToolbarExample')
                     pywikibot.info('Skipping toolbar example: Redirect source '
                                    'is potentially vandalized.')
                     break
@@ -700,6 +721,7 @@ class RedirectRobot(ExistingPageBot):
                 # watch out for redirect loops
                 if redirList.count(f'{targetPage.site.lang}:'
                                    f'{targetPage.title(with_section=False)}'):
+                    self._unresolved(targetPage, 'CircularRedirectError')
                     pywikibot.warning(
                         f'Redirect target {targetPage} forms a redirect loop.')
                     break
@@ -827,6 +849,8 @@ def main(*args: str) -> None:
 
     bot = RedirectRobot(action, generator=gen, **options)
     bot.run()
+    if bot.generator_completed:
+        maintenance.complete()
 
 
 if __name__ == '__main__':

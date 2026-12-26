@@ -173,7 +173,7 @@ from pathlib import Path
 from typing import Any
 
 import pywikibot
-from pywikibot import editor, fixes, i18n, pagegenerators, textlib
+from pywikibot import editor, fixes, i18n, maintenance, pagegenerators, textlib
 from pywikibot.backports import batched
 from pywikibot.bot import ExistingPageBot, SingleSiteBot
 from pywikibot.exceptions import InvalidPageError, NoPageError
@@ -699,6 +699,7 @@ class ReplaceRobot(SingleSiteBot, ExistingPageBot):
             return True
 
         if not page.has_permission():
+            maintenance.issue('restricted', title)
             pywikibot.warning(f"You can't edit page {page}")
             return True
 
@@ -714,6 +715,7 @@ class ReplaceRobot(SingleSiteBot, ExistingPageBot):
         try:
             original_text = page.text
         except InvalidPageError as e:
+            maintenance.issue('invalid', page.title())
             pywikibot.error(e)
             return
 
@@ -738,6 +740,8 @@ class ReplaceRobot(SingleSiteBot, ExistingPageBot):
             if not self.opt.recursive:
                 break
 
+        if maintenance.active():
+            maintenance.review(page.title(), new_text)
         if new_text == original_text:
             if not self.opt.quiet:
                 pywikibot.info(f'No changes were necessary in {page}')
@@ -1316,6 +1320,8 @@ def main(*args: str) -> None:
         summary=edit_summary, **config.bot_options)
     site.login()
     bot.run()
+    if bot.generator_completed and bot.counter['read']:
+        maintenance.complete()
 
 
 if __name__ == '__main__':
