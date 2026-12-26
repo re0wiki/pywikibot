@@ -60,6 +60,10 @@ class _InterwikiMap:
                          for iw in self._site.siteinfo['interwikimap']}
         return self._map
 
+    def __contains__(self, prefix: str) -> bool:
+        """Test a prefix without instantiating its target site."""
+        return prefix in self._iw_sites
+
     def __getitem__(self, prefix):
         """Return the site, locality and url for the requested prefix.
 

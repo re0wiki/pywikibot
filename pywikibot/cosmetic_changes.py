@@ -65,7 +65,7 @@ from urllib.parse import urlparse, urlunparse
 
 import pywikibot
 from pywikibot import exceptions, i18n, maintenance, textlib
-from pywikibot.site import Namespace
+from pywikibot.site import APISite, Namespace
 from pywikibot.tools import first_lower, first_upper
 from pywikibot.tools.chars import url2string
 from pywikibot.userinterfaces.transliteration import NON_ASCII_DIGITS
@@ -558,6 +558,8 @@ class CosmeticChangesToolkit:
         :param text: String to perform the clean-up on
         :return: Text with tidied wikilinks
         """
+        local_site = (self.site.family.name, self.site.code)
+
         # helper function which works on one link and either returns it
         # unmodified, or returns a replacement.
         def handleOneLink(match: re.Match[str]) -> str:
@@ -576,9 +578,15 @@ class CosmeticChangesToolkit:
             oldlink = url2string(match.group(),
                                  encodings=self.site.encodings())
 
+            link = pywikibot.Link(titleWithSection, self.site)
+            # Resolving even one prefix can probe an entire foreign family.
+            # Offline sites supply their own prefix policy instead of a map.
             is_interwiki = None
             with suppress(exceptions.ServerError):
-                is_interwiki = self.site.isInterwikiLink(titleWithSection)
+                if isinstance(self.site, APISite):
+                    is_interwiki = link.parse_site(resolve=False) != local_site
+                else:
+                    is_interwiki = self.site.isInterwikiLink(titleWithSection)
             if is_interwiki is not False:
                 return oldlink
 
@@ -586,10 +594,9 @@ class CosmeticChangesToolkit:
             # [[page_title|link_text]]trailing_chars
             # We only work on namespace 0 because pipes and linktrails work
             # differently for images and categories.
-            page = pywikibot.Page(pywikibot.Link(titleWithSection, self.site))
             in_main_namespace = None
             with suppress(exceptions.InvalidTitleError):
-                in_main_namespace = page.namespace() == Namespace.MAIN
+                in_main_namespace = link.namespace == Namespace.MAIN
             if not in_main_namespace:
                 return oldlink
 

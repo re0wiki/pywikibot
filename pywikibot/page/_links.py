@@ -322,7 +322,7 @@ class Link(BaseLink):
         if source_is_page:
             self._text = source.title(with_section=False) + self._text
 
-    def parse_site(self) -> tuple:
+    def parse_site(self, *, resolve: bool = True) -> tuple:
         """Parse only enough text to determine which site the link points to.
 
         This method does not parse anything after the first ":"; links
@@ -330,6 +330,9 @@ class Link(BaseLink):
         need to be re-parsed on the first linked wiki to get the actual
         site.
 
+        :param resolve: Set to false on an APISite to report registered
+            prefixes outside the source family as (None, None) without
+            opening the target site.
         :return: The family name and site code for the linked site. If
             the site is not supported by the configured families it
             returns None instead of a str.
@@ -352,6 +355,10 @@ class Link(BaseLink):
             if prefix in fam.langs:
                 # prefix is a language code within the source wiki family
                 return (fam.name, prefix)
+            if not resolve:
+                if prefix in self._source._interwikimap:
+                    return (None, None)
+                break
             try:
                 newsite = self._source.interwiki(prefix)
             except KeyError:
