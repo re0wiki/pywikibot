@@ -361,6 +361,11 @@ class CosmeticChangesToolkit:
         :raises ValueError: Wrong value of sortkey in
             :attr:`main_sortkey` for the given site
         """
+        # Fandom uses [[en:]] for a wiki's front page. An empty title
+        # cannot round-trip through Page, so leave the whole footer intact.
+        if textlib.has_empty_language_link(text, self.site):
+            return text
+
         categories = []
         interwiki_links = {}
 

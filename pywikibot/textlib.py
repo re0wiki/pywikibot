@@ -1527,10 +1527,32 @@ def getLanguageLinks(
 
 @lru_cache
 def _language_links_regex(languages: tuple[str, ...]) -> re.Pattern[str]:
-    """Cache the removal regex for a site's language codes."""
+    """Match language declarations, including any trailing whitespace."""
     codes = '|'.join(languages)
-    return re.compile(rf'\[\[({codes})\s?:[^\[\]\n]*\]\][\s]*',
+    return re.compile(rf'\[\[({codes})\s?:([^\[\]\n]*)\]\][\s]*',
                       re.IGNORECASE)
+
+
+def _site_language_links_regex(site) -> re.Pattern[str] | None:
+    languages = tuple(site.validLanguageLinks()) + tuple(site.family.obsolete)
+    return _language_links_regex(languages) if languages else None
+
+
+def has_empty_language_link(text: str, site) -> bool:
+    """Check for empty targets before removing and rebuilding a footer."""
+    pattern = _site_language_links_regex(site)
+    if not pattern:
+        return False
+
+    def has_empty_target(content: str) -> bool:
+        return any(not m[2].partition('|')[0].replace('_', ' ').strip()
+                   for m in pattern.finditer(content))
+
+    # Extraction normally hides includeonly; removal also sees links inside it.
+    if has_empty_target(removeDisabledParts(text)):
+        return True
+    return '<includeonly' in text.lower() and has_empty_target(
+        removeDisabledParts(text, include=['includeonly']))
 
 
 def removeLanguageLinks(text: str, site=None, marker: str = '') -> str:
@@ -1548,13 +1570,9 @@ def removeLanguageLinks(text: str, site=None, marker: str = '') -> str:
     """
     if site is None:
         site = pywikibot.Site()
-    # This regular expression will find every interwiki link, plus trailing
-    # whitespace.
-    languages = (tuple(site.validLanguageLinks())
-                 + tuple(site.family.obsolete))
-    if not languages:
+    interwikiR = _site_language_links_regex(site)
+    if not interwikiR:
         return text
-    interwikiR = _language_links_regex(languages)
     text = replaceExcept(text, interwikiR, '',
                          ['comment', 'math', 'nowiki', 'pre',
                           'syntaxhighlight'],
