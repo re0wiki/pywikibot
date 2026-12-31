@@ -202,7 +202,7 @@ def intersect_generators(*iterables, allow_duplicates: bool = False):
 
 
 def roundrobin_generators(*iterables) -> Generator[Any]:
-    """Yield simultaneous from each iterable.
+    """Yield one item from each iterable in turn without reading ahead.
 
     Sample:
 
@@ -220,10 +220,13 @@ def roundrobin_generators(*iterables) -> Generator[Any]:
     :rtype: generator
     """
     sentinel = object()
-    return (item
-            for item in itertools.chain.from_iterable(
-                itertools.zip_longest(*iterables, fillvalue=sentinel))
-            if item is not sentinel)
+    active = collections.deque(map(iter, iterables))
+    while active:
+        source = active.popleft()
+        item = next(source, sentinel)
+        if item is not sentinel:
+            yield item
+            active.append(source)
 
 
 def filter_unique(iterable, container=None, key=None, add=None):

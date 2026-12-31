@@ -1018,9 +1018,8 @@ generator GoogleSearchPageGenerator depends on package
     def set_maximum_items(self, value: int, /) -> None:
         """Set the maximum number of items to be retrieved from google.
 
-        This method is added to be used by the
-        :class:`pagegenerators.GeneratorFactory` to circumvent call of
-        :func:`itertools.islice` filter for this generator.
+        :class:`pagegenerators.GeneratorFactory` uses this to request more
+        than the default number of results for the ``-google`` option.
 
         .. version-added:: 10.1
         """

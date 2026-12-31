@@ -232,32 +232,27 @@ class GeneratorFactory:
         :param preload: Preload pages using PreloadingGenerator
             unless self.nopreload is True
         """
+        self._finish_allpages()
         if gen:
             self.gens.insert(0, gen)
-
-        # Handle allpages where args are given by -start and -until
-        if self._allpages_args is not None:
-            apgen = self.site.allpages(**self._allpages_args)
-            if self.gens[0] is None:
-                self.gens[0] = apgen
-            else:
-                self.gens.append(apgen)
 
         for i, gen_item in enumerate(self.gens):
             if self.namespaces:
                 if (isinstance(gen_item, api.QueryGenerator)
                         and gen_item.support_namespace()):
                     gen_item.set_namespace(self.namespaces)
-                # QueryGenerator does not support namespace param.
                 else:
                     self.gens[i] = NamespaceFilterPageGenerator(
                         gen_item, self.namespaces, self.site)
+                    continue
 
-            if self.limit:
-                try:
-                    gen_item.set_maximum_items(self.limit)  # type: ignore[attr-defined]  # noqa: E501
-                except AttributeError:
-                    self.gens[i] = itertools.islice(gen_item, self.limit)
+            # Limit the batch size, not the source total. Intersections and
+            # local namespace filters may need to scan many more candidates.
+            if (self.limit is not None and not self.intersect
+                    and isinstance(gen_item, api.QueryGenerator)
+                    and gen_item.query_limit is not None
+                    and 0 < self.limit < gen_item.query_limit):
+                gen_item.set_query_increment(self.limit)
 
         if not self.gens:
             if any((self.titlefilter_list,
@@ -285,6 +280,10 @@ class GeneratorFactory:
         else:
             combine = roundrobin_generators if self.limit else itertools.chain
             dupfiltergen = _filter_unique_pages(combine(*self.gens))
+
+        # Count combined candidates once, before further filters and preload.
+        if self.limit is not None:
+            dupfiltergen = itertools.islice(dupfiltergen, self.limit)
 
         # Apply title-only filters before filters which may load page data.
         if self.titlefilter_list:
@@ -391,16 +390,12 @@ class GeneratorFactory:
 
         cat, startfrom = self.getCategory(category)
 
-        ns = self.namespaces or None
-        # reset namespaces property to avoid filtering by getCombinedGenerator
-        del self.namespaces
-
         return gen_func(
             cat,
             start=startfrom,
             recurse=recurse,
             content=content,
-            namespaces=ns
+            namespaces=self.namespaces or None
         )
 
     @staticmethod
@@ -783,54 +778,35 @@ class GeneratorFactory:
                                              source=self.site))
         return page.getReferences(only_template_inclusion=True)
 
+    def _finish_allpages(self) -> None:
+        """Resolve the pending range unless the caller cleared its slot."""
+        if self._allpages_args is None:
+            return
+        for i, source in enumerate(self.gens):
+            if source is None:
+                self.gens[i] = self.site.allpages(**self._allpages_args)
+                break
+        self._allpages_args = None
+
+    def _set_allpages_bound(self, bound: str, value: str) -> Literal[True]:
+        """Reserve the range's turn as soon as either bound is given."""
+        link = pywikibot.Link(value or '!', self.site)
+        if self._allpages_args is None:
+            self._allpages_args = {'namespace': link.namespace,
+                                   'filterredir': False}
+            self.gens.append(None)
+        self._allpages_args[bound] = link.title
+        return True
+
     def _handle_start(self, value: str) -> Literal[True]:
         """Handle `-start` argument."""
-        if not value:
-            value = '!'
-
-        firstpagelink = pywikibot.Link(value, self.site)
-        self._allpages_args = self._allpages_args or {}
-        if 'start' in self._allpages_args:
-            # A previous -start was already given: materialize it as its
-            # own generator so that multiple -start options combine as a
-            # union (pre-11.3 behaviour), then start a fresh arg set.
-            apgen = self.site.allpages(**self._allpages_args)
-            if self.gens and self.gens[0] is None:
-                self.gens[0] = apgen
-            else:
-                self.gens.append(apgen)
-            self._allpages_args = {}
-        self._allpages_args.update(
-            start=firstpagelink.title,
-            filterredir=False,
-        )
-        self._allpages_args.setdefault('namespace', firstpagelink.namespace)
-
-        if not self.gens:
-            # Placeholder to indicate that a generator was specified.
-            # The actual generator will be inserted later by
-            # getCombinedGenerator().
-            self.gens.append(None)
-
-        return True
+        if self._allpages_args and 'start' in self._allpages_args:
+            self._finish_allpages()
+        return self._set_allpages_bound('start', value)
 
     def _handle_until(self, value: str) -> Literal[True]:
         """Handle `-until` argument."""
-        if not value:
-            value = '!'
-        lastpagelink = pywikibot.Link(value, self.site)
-        self._allpages_args = self._allpages_args or {}
-        self._allpages_args.update(
-            until=lastpagelink.title,
-            filterredir=False,
-        )
-        self._allpages_args.setdefault('namespace', lastpagelink.namespace)
-
-        if not self.gens:
-            # See comment in _handle_start.
-            self.gens.append(None)
-
-        return True
+        return self._set_allpages_bound('until', value)
 
     def _handle_prefixindex(self, value: str) -> HANDLER_GEN_TYPE:
         """Handle `-prefixindex` argument."""
@@ -884,10 +860,13 @@ class GeneratorFactory:
         # In order to be useful, all namespaces are required
         return self.site.search(value, namespaces=[])
 
-    @staticmethod
-    def _handle_google(value: str) -> HANDLER_GEN_TYPE:
+    def _handle_google(self, value: str) -> HANDLER_GEN_TYPE:
         """Handle `-google` argument."""
-        return GoogleSearchPageGenerator(value)
+        # Defer until -limit is known: Google has a fixed default result count.
+        search = GoogleSearchPageGenerator(value, site=self.site)
+        if self.limit is not None and self.limit > search.limit:
+            search.set_maximum_items(self.limit)
+        yield from search
 
     def _handle_titleregex(self, value: str) -> Literal[True]:
         """Handle `-titleregex` argument."""

@@ -235,8 +235,8 @@ GENERATOR OPTIONS
                     ``-logevents:move`` gives pages from move log (usually
                     redirects)
 
-                    ``-logevents:delete -limit20`` gives 20 pages from deletion
-                    log
+                    ``-logevents:delete -limit:20`` gives up to 20 pages from
+                    the deletion log
 
                     ``-logevents:protect,Usr`` gives pages from protect log by
                     user Usr
@@ -452,7 +452,7 @@ GENERATOR OPTIONS
                     or enclosed in brackets.
 
 .. tip::
-   use ``-limit:n`` filter option to fetch only n pages.
+   Use ``-limit:n`` to work on at most n candidate pages.
 
 FILTER OPTIONS
 ==============
@@ -485,10 +485,12 @@ FILTER OPTIONS
 
 -intersect          Work on the intersection of all the provided generators.
 
--limit              When used with any other argument ``-limit:n``
-                    specifies a set of pages, work on no more than n
-                    pages in total. If used with multiple generators,
-                    pages are yielded in a roundrobin way.
+-limit              Work on no more than n pages in total (``-limit:n``).
+                    Apply namespace restrictions to each source first.
+                    With multiple generators, read in round-robin order
+                    and skip duplicates, or take the intersection with
+                    ``-intersect``. Limit the combined result before other
+                    filters and preloading. ``-limit:0`` selects no pages.
 
 -namespaces         Aliases :kbd:`-namespace` and :kbd:`-ns`.
 
